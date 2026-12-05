@@ -1,0 +1,65 @@
+#!/bin/sh
+if [ $# -ne 1 ]; then
+    echo "Использование: $0 <исходный_файл>" >&2
+    exit 1
+fi
+
+SRC="$1"
+
+if [ ! -f "$SRC" ]; then
+    echo "Файл '$SRC' не найден." >&2
+    exit 2
+fi
+
+OUTPUT_NAME=$(awk '/^[[:space:]]*(\/\/|%|#|\/\*|\*)[[:space:]]*Output:/ {
+    for(i=1; i<=NF; i++) {
+        if($i == "Output:") { print $(i+1); exit }
+    }
+}' "$SRC")
+
+if [ -z "$OUTPUT_NAME" ]; then
+    echo "Комментарий 'Output:' не найден." >&2
+    exit 3
+fi
+
+TMPDIR=$(mktemp -d)
+if [ $? -ne 0 ]; then
+    echo Не удалось создать временный каталог." >&2
+    exit 5
+fi
+
+trap 'rm -rf "$TMPDIR"' EXIT INT TERM HUP
+
+cp "$SRC" "$TMPDIR/"
+SRC_BASE=$(basename "$SRC")
+EXT="${SRC_BASE##*.}"
+
+case "$EXT" in
+    c)
+        cc "$TMPDIR/$SRC_BASE" -o "$TMPDIR/$OUTPUT_NAME"
+        ;;
+    tex)
+        JOBNAME="${OUTPUT_NAME%.*}"
+        (cd "$TMPDIR" && pdflatex -jobname="$JOBNAME" -interaction=nonstopmode "$SRC_BASE" >/dev/null)
+        ;;
+    *)
+        echo "Неподдерживаемый тип файла '.$EXT'." >&2
+        exit 4
+        ;;
+esac
+
+if [ $? -ne 0 ]; then
+    echo "Компиляция завершилась с ошибкой." >&2
+    exit 5
+fi
+
+if [ ! -f "$TMPDIR/$OUTPUT_NAME" ]; then
+    echo "Файл '$OUTPUT_NAME' не создан." >&2
+    exit 5
+fi
+
+SRC_DIR=$(dirname "$SRC")
+mv "$TMPDIR/$OUTPUT_NAME" "$SRC_DIR/"
+echo "Успешно собрано: $SRC_DIR/$OUTPUT_NAME"
+
+exit 0
