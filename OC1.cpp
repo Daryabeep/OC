@@ -111,7 +111,6 @@ int main()
     pthread_cond_broadcast(&mon.condition);
     pthread_mutex_unlock(&mon.mutex);
     pthread_join(prod_thread, NULL);
-    pthread_join(cons_thread, NULL);
     monitor_destroy(&mon);
     printf("Программа завершена\n");
     return 0;
