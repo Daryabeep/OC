@@ -1,0 +1,5 @@
+FROM alpine:latest
+RUN apk add --no-cache util-linux
+COPY unix2docker.sh /unix2docker.sh
+RUN chmod +x /unix2docker.sh
+CMD ["/unix2docker.sh"]
