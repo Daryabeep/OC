@@ -95,7 +95,7 @@ int main()
                 if (got_sighup) 
                 {
                     printf("\nSIGHUP is processing now\n");
-                    got_sighup = 0; // Сбрасываем флаг
+                    got_sighup = 0;
                     printf("SIGHUP is processing\n");
                 }
                 continue;
