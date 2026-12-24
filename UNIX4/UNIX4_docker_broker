@@ -1,0 +1,5 @@
+FROM gcc:latest
+WORKDIR /app
+COPY broker.c .
+RUN gcc broker.c -o broker
+CMD ["./broker"]
