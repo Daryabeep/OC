@@ -1,0 +1,51 @@
+services:
+  broker:
+    build:
+      context: .
+      dockerfile: Dockerfile.broker
+    container_name: broker
+    ports:
+      - "9000:9000"
+    networks:
+      - mynet
+
+  worker1:
+    build:
+      context: .
+      dockerfile: Dockerfile.worker
+    container_name: worker1
+    networks:
+      - mynet
+
+  worker2:
+    build:
+      context: .
+      dockerfile: Dockerfile.worker
+    container_name: worker2
+    networks:
+      - mynet
+
+  worker3:
+    build:
+      context: .
+      dockerfile: Dockerfile.worker
+    container_name: worker3
+    networks:
+      - mynet
+
+  client:
+    build:
+      context: .
+      dockerfile: Dockerfile.client
+    container_name: client
+    depends_on:
+      - broker
+      - worker1
+      - worker2
+      - worker3
+    networks:
+      - mynet
+
+networks:
+  mynet:
+    driver: bridge
