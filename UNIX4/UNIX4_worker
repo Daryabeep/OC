@@ -5,29 +5,65 @@
 #include <sys/socket.h>
 #include <netinet/in.h>
 #define PORT 8000
+#define BUFFER_SIZE 1024
+
 int main() {
+    setvbuf(stdout, NULL, _IONBF, 0);
+    
     int server_fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (server_fd < 0) {
+        perror("socket");
+        return 1;
+    }
+    
+    int opt = 1;
+    setsockopt(server_fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+    
     struct sockaddr_in address;
     address.sin_family = AF_INET;
     address.sin_addr.s_addr = INADDR_ANY;
     address.sin_port = htons(PORT);
-    bind(server_fd, (struct sockaddr *)&address, sizeof(address));
-    listen(server_fd, 3);
+    
+    if (bind(server_fd, (struct sockaddr *)&address, sizeof(address)) < 0) {
+        perror("bind");
+        return 1;
+    }
+    
+    if (listen(server_fd, 10) < 0) {
+        perror("listen");
+        return 1;
+    }
+    
     printf("Worker started on port %d\n", PORT);
+    
     while (1) {
         int client_fd = accept(server_fd, NULL, NULL);
-        char buffer[1024] = {0};
-        int bytes_read = read(client_fd, buffer, sizeof(buffer) - 1);
-        if (bytes_read > 0) {
-            buffer[bytes_read] = '\0';
-            
-            if (buffer[bytes_read - 1] == '\n') buffer[bytes_read - 1] = '\0';
-            strcat(buffer, "!");
-            
-            printf("Processed: %s\n", buffer);
-            send(client_fd, buffer, strlen(buffer), 0);
+        if (client_fd < 0) {
+            perror("accept");
+            continue;
         }
+        
+        char buffer[BUFFER_SIZE];
+        memset(buffer, 0, BUFFER_SIZE);
+        
+        ssize_t bytes_read = read(client_fd, buffer, BUFFER_SIZE - 1);
+        if (bytes_read <= 0) {
+            close(client_fd);
+            continue;
+        }
+        buffer[bytes_read] = '\0';
+        
+        if (bytes_read > 0 && buffer[bytes_read - 1] == '\n') {
+            buffer[bytes_read - 1] = '\0';
+            bytes_read--;
+        }
+        strcat(buffer, "!");
+        
+        printf("Processed: %s\n", buffer);
+        send(client_fd, buffer, strlen(buffer), 0);
+        
         close(client_fd);
     }
+    
     return 0;
 }
