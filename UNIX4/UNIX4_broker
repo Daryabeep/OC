@@ -5,44 +5,130 @@
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <netdb.h>
+
 #define BROKER_PORT 9000
-#define NUM_WORKERS 3
-const char *worker_hosts[] = {"worker1", "worker2", "worker3"};
-int current_worker = 0;
+#define WORKER_PORT 8000
+#define MAX_WORKERS 5
+#define BUFFER_SIZE 1024
+
+static struct in_addr worker_addrs[MAX_WORKERS];
+static int num_workers = 0;
+static int current_worker = 0;
+
+static int resolve_workers(void) {
+    struct hostent *ip = gethostbyname("worker");
+    if (!ip) {
+        perror("Cannot find 'worker'");
+        return -1;
+    }
+    
+    num_workers = 0;
+    for (int i = 0; ip->h_addr_list[i] != NULL && num_workers < MAX_WORKERS; i++) {
+        memcpy(&worker_addrs[num_workers], ip->h_addr_list[i], sizeof(struct in_addr));
+        num_workers++;
+    }
+    
+    printf("Broker find %d worker(s)\n", num_workers);
+    return num_workers;
+}
+
 int main() {
+    setvbuf(stdout, NULL, _IONBF, 0);
+    
     int server_fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (server_fd < 0) {
+        perror("socket");
+        return 1;
+    }
+    
+    int opt = 1;
+    setsockopt(server_fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+    
     struct sockaddr_in address;
     address.sin_family = AF_INET;
     address.sin_addr.s_addr = INADDR_ANY;
     address.sin_port = htons(BROKER_PORT);
-    bind(server_fd, (struct sockaddr *)&address, sizeof(address));
-    listen(server_fd, 10);
+    
+    if (bind(server_fd, (struct sockaddr *)&address, sizeof(address)) < 0) {
+        perror("bind");
+        return 1;
+    }
+    
+    if (listen(server_fd, 10) < 0) {
+        perror("listen");
+        return 1;
+    }
+    
     printf("Broker started on port %d\n", BROKER_PORT);
+    
+    while (resolve_workers() <= 0) {
+        printf("Waiting workers\n");
+        sleep(2);
+    }
+    
     while (1) {
         int client_fd = accept(server_fd, NULL, NULL);
-        char buffer[1024] = {0};
+        if (client_fd < 0) {
+            perror("accept");
+            continue;
+        }
         
-        read(client_fd, buffer, sizeof(buffer));
-
-        current_worker = (current_worker + 1) % NUM_WORKERS;
-        const char *target_host = worker_hosts[current_worker];
-        printf("Forwarding to %s\n", target_host);
-
-        int worker_fd = socket(AF_INET, SOCK_STREAM, 0);
-        struct hostent *server = gethostbyname(target_host);
+        char buffer[BUFFER_SIZE];
+        memset(buffer, 0, BUFFER_SIZE);
+        
+        ssize_t bytes_read = read(client_fd, buffer, BUFFER_SIZE - 1);
+        if (bytes_read <= 0) {
+            close(client_fd);
+            continue;
+        }
+        buffer[bytes_read] = '\0';
+        
+        current_worker = current_worker % num_workers;
         struct sockaddr_in worker_addr;
-        memcpy(&worker_addr.sin_addr.s_addr, server->h_addr, server->h_length);
         worker_addr.sin_family = AF_INET;
-        worker_addr.sin_port = htons(8000);
+        worker_addr.sin_port = htons(WORKER_PORT);
+        worker_addr.sin_addr = worker_addrs[current_worker];
+        
+        printf("Forwarding to worker %d/%d\n", current_worker + 1, num_workers);
+        current_worker++;
+        int worker_fd = socket(AF_INET, SOCK_STREAM, 0);
+        if (worker_fd < 0) {
+            send(client_fd, "Error: socket failed\n", sizeof("Error: socket failed\n")-1, 0);
+            close(client_fd);
+            continue;
+        }
+        
         if (connect(worker_fd, (struct sockaddr *)&worker_addr, sizeof(worker_addr)) < 0) {
             perror("Worker connection failed");
-        } else {
-            send(worker_fd, buffer, strlen(buffer), 0);
-            read(worker_fd, buffer, sizeof(buffer));
+            send(client_fd, "Error: worker unavailable\n", sizeof("Error: worker unavailable\n")-1, 0);
+            close(worker_fd);
+            close(client_fd);
+            continue;
         }
+        
+        if (send(worker_fd, buffer, strlen(buffer), 0) < 0) {
+            perror("send to worker");
+            send(client_fd, "Error: send failed\n", sizeof("Error: send failed\n")-1, 0);
+            close(worker_fd);
+            close(client_fd);
+            continue;
+        }
+        
+        memset(buffer, 0, BUFFER_SIZE);
+        bytes_read = read(worker_fd, buffer, BUFFER_SIZE - 1);
+        if (bytes_read <= 0) {
+            send(client_fd, "Error: worker returned empty\n", sizeof("Error: worker returned empty\n")-1, 0);
+            close(worker_fd);
+            close(client_fd);
+            continue;
+        }
+        buffer[bytes_read] = '\0';
+        
         send(client_fd, buffer, strlen(buffer), 0);
+        
         close(worker_fd);
         close(client_fd);
     }
+    
     return 0;
 }
